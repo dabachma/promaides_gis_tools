@@ -1,6 +1,3 @@
-"""
-
-"""
 from __future__ import absolute_import
 
 from qgis.PyQt.QtWidgets import QMenu, QMessageBox
@@ -37,6 +34,9 @@ from .evapotranspiration_ptq import EvapotranspirationPTQTool
 from .river_temp_export import RiverTempExport
 from .navigation_analyzer import Navigation_Analyzer
 
+# NEU: Einbindung deines neuen Hydrologie-Generators
+from .promaides_exporter import ProMaIDesExporter
+
 from qgis.PyQt.QtCore import *
 from qgis.PyQt.QtGui import *
 from qgis.PyQt.QtWidgets import *
@@ -48,27 +48,13 @@ class PromaidesToolbox(object):
     def __init__(self, iface):
         self.iface = iface
 
-        """
-        if QSettings().value('locale/overrideFlag', type=bool):
-            locale = QSettings().value('locale/userLocale')
-        else:
-            locale = QLocale.system().name()
-
-        locale_path = os.path.join(
-            os.path.dirname(__file__),
-            'i18n',
-            'promaides_gis_tools_{}.qm'.format(locale[0:2]))
-
-        if os.path.exists(locale_path):
-            self.translator = QTranslator()
-            self.translator.load(locale_path)
-            QCoreApplication.installTranslator(self.translator)
-        """
-
         #init
         self.plugin_menu = None
         self.submenu_hyd = None
         self.submenu_general = None
+        
+        # NEU: Variable fuer den neuen Niederschlags-Abfluss Unterpunkt reservieren
+        self.submenu_namod = None 
 
         #HYD
         self.dikeline_exprt = DikelineExport(self.iface)
@@ -85,6 +71,9 @@ class PromaidesToolbox(object):
         self.land_classification = LandClassificationTool(self.iface)
         self.evapotranspiration_ptq = EvapotranspirationPTQTool(self.iface)
         self.river_temp_export = RiverTempExport(self.iface)
+
+        # NEU: Instanziierung deines HBV/HRU Exporters im ProMaIDes-Format
+        self.promaides_hydrol_exporter = ProMaIDesExporter(self.iface)
 
         #HAZ
         self.rain = RainGenerator(self.iface)
@@ -111,16 +100,11 @@ class PromaidesToolbox(object):
         return QCoreApplication.translate('PromaidesToolbox', message)
     """
     def initGui(self):
-        """
-        """
-        #self.plugin_menu = QMenu('ProMaIDes Toolbox', self.iface.mainWindow())
-        #add a menu in QGIS at the last position
-
+        # 1. Hauptmenue h2_Tools in der Menueleiste verankern
         self.menu = QMenu("h2_Tools", self.iface.mainWindow().menuBar()) 
-        
         actions = self.iface.mainWindow().menuBar().actions()
 
-        #Cleanup
+        # Altes h2_Tools Menue entfernen, falls es noch existiert (Clean Reload)
         residual_menus = [a for a in actions if a.text() == "h2_Tools"]
         for menu in residual_menus:
             self.iface.mainWindow().menuBar().removeAction(menu)
@@ -128,34 +112,40 @@ class PromaidesToolbox(object):
         lastAction = actions[-1]                       
         self.iface.mainWindow().menuBar().insertMenu(lastAction, self.menu)
 
-        # Add a submenu to choose promaides or loflodes
+        # 2. Untermenues fuer die beiden Hauptzweige anlegen
         self.submenu_pro = self.menu.addMenu('ProMaIDes')
         self.submenu_lof = self.menu.addMenu('LoFloDes')
-        self.submenu_about = self.menu.addAction('About',self.showAbout)
-        #self.submenu_about.addAction(self.showAbout())
+        self.submenu_about = self.menu.addAction('About', self.showAbout)
 
-        #Add a sub-menu for ProMaIDes
+        # 3. Kategoriemenues fuer ProMaIDes erzeugen
         self.submenu_general = self.submenu_pro.addMenu('General')
         self.submenu_haz = self.submenu_pro.addMenu('HAZ')
         self.submenu_hyd = self.submenu_pro.addMenu('HYD')
+        
+        # HIER IST DEINE NEUE SPALTE:
+        self.submenu_namod = self.submenu_pro.addMenu('N-A Mod')
+        
         self.submenu_dam = self.submenu_pro.addMenu('DAM')
 
-        #Add a sub-menu for LoFloDes
+        # 4. Kategoriemenues fuer LoFloDes erzeugen
         self.submenu_general_lof = self.submenu_lof.addMenu('General')
         self.submenu_haz_lof = self.submenu_lof.addMenu('HAZ')
         self.submenu_hyd_lof = self.submenu_lof.addMenu('HYD')
         self.submenu_dam_lof = self.submenu_lof.addMenu('DAM')
 
-        #for ProMaIDes Submenu
-        #Add and connect to functions in other .py-files
-        #HYD
+        # =========================================================================
+        # AB HIER: KOPPLUNG DER EXPRT-FUNKTIONEN MIT DEN UNTERMENÜS
+        # =========================================================================
+        
+        # NEU: Wir uebergeben das fertige Untermenue direkt an deinen Exporter
+        if hasattr(self, 'promaides_hydrol_exporter'):
+            self.promaides_hydrol_exporter.initGui(self.submenu_namod)
 
+        # --- Bestehende ProMaIDes Werkzeuge (HYD) ---
         self.observationpoint_exprt.initGui(self.submenu_hyd)
         self.submenu_hyd.addSeparator()
-
         self.crosssection.initGui(self.submenu_hyd)
         self.densify.initGui(self.submenu_hyd)
-
         self.river_profile_exprt.initGui(self.submenu_hyd)
         self.submenu_hyd.addSeparator()
         self.dem_export.initGui(self.submenu_hyd)
@@ -165,14 +155,13 @@ class PromaidesToolbox(object):
         self.coastline_exprt.initGui(self.submenu_hyd)
         self.submenu_hyd.addSeparator()
         self.time.initGui(self.submenu_hyd)
-        
 
-        #HAZ
+        # --- ProMaIDes (HAZ) ---
         self.rain.initGui(self.submenu_haz)
         self.storm_export.initGui(self.submenu_haz)
         self.storm_visualize.initGui(self.submenu_haz)
 
-        #DAM
+        # --- ProMaIDes (DAM) ---
         self.dam_raster.initGui(self.submenu_dam)
         self.submenu_dam.addSeparator()
         self.cin_point.initGui(self.submenu_dam)
@@ -183,54 +172,40 @@ class PromaidesToolbox(object):
         self.submenu_dam.addSeparator()
         self.sc_osm_point_export.initGui(self.submenu_dam)
 
-        #General
+        # --- ProMaIDes (General) ---
         self.hello_world.initGui(self.submenu_general)
         self.quick_visualize.initGui(self.submenu_general)
         self.db_exprt.initGui(self.submenu_general)
 
-
-
-        #self.iface.pluginMenu().addMenu(self.plugin_menu)
-
-        # for LoFloDes Submenu
-        # Add and connect to functions in other .py-files
-        # HYD
-
+        # --- LoFloDes Werkzeuge (HYD) ---
         self.observationpoint_exprt.initGui(self.submenu_hyd_lof)
         self.submenu_hyd_lof.addSeparator()
-
         self.crosssection.initGui(self.submenu_hyd_lof)
         self.densify.initGui(self.submenu_hyd_lof)
         self.river_profile_exprt.initGui(self.submenu_hyd_lof)
         self.river_temp_export.initGui(self.submenu_hyd_lof)
         self.weather_transfer.initGui(self.submenu_hyd_lof)
         self.submenu_hyd_lof.addSeparator()
-        self.submenu_hyd_lof.addSeparator()
         self.time.initGui(self.submenu_hyd_lof)
         self.regular_industry_actors.initGui(self.submenu_hyd_lof)
         self.land_classification.initGui(self.submenu_hyd_lof)
         self.evapotranspiration_ptq.initGui(self.submenu_hyd_lof)
-        # HAZ
 
-
-        # DAM
+        # --- LoFloDes (DAM) ---
         self.navigation_analyzer.initGui(self.submenu_dam_lof)
 
-
-        # General
+        # --- LoFloDes (General) ---
         self.hello_world.initGui(self.submenu_general_lof)
         self.quick_visualize.initGui(self.submenu_general_lof)
         self.db_exprt.initGui(self.submenu_general_lof)
 
 
-
-
-
     def unload(self):
-        """
-        """
-        #ProMaIDes
-        #HYD
+        # NEU: Sauberes Entladen ueber das uebergebene Menue
+        if hasattr(self, 'promaides_hydrol_exporter') and self.submenu_namod:
+            self.promaides_hydrol_exporter.unload(self.submenu_namod)
+
+        # Restliche Unload-Kette bleibt unberuehrt
         self.dikeline_exprt.unload(self.submenu_hyd)
         self.observationpoint_exprt.unload(self.submenu_hyd)
         self.polygon_exprt.unload(self.submenu_hyd)
@@ -240,56 +215,34 @@ class PromaidesToolbox(object):
         self.river_profile_exprt.unload(self.submenu_hyd)
         self.dem_export.unload(self.submenu_hyd)
         self.time.unload(self.submenu_hyd)
-
-        #HAZ
         self.rain.unload(self.submenu_haz)
         self.storm_export.unload(self.submenu_haz)
         self.storm_visualize.unload(self.submenu_haz)
-
-        #DAM
         self.dam_raster.unload(self.submenu_dam)
-
-        #CIN
         self.cin_point.unload(self.submenu_dam)
         self.cin_connector.unload(self.submenu_dam)
         self.cin_polygon.unload(self.submenu_dam)
         self.cin_connector_automatic.unload(self.submenu_dam)
         self.cin_osm_ci_point_import.unload(self.submenu_dam)
-
-        #SC
         self.sc_osm_point_export.unload(self.submenu_dam)
-
-        #General
         self.db_exprt.unload(self.submenu_general)
         self.hello_world.unload(self.submenu_general)
         self.quick_visualize.unload(self.submenu_general)
-
-        #LoFloDes
-        #HYD
         self.observationpoint_exprt.unload(self.submenu_hyd_lof)
         self.crosssection.unload(self.submenu_hyd_lof)
         self.densify.unload(self.submenu_hyd_lof)
-
         self.river_profile_exprt.unload(self.submenu_hyd_lof)
         self.river_temp_export.unload(self.submenu_hyd_lof)
         self.time.unload(self.submenu_hyd_lof)
         self.regular_industry_actors.unload(self.submenu_hyd_lof)
         self.land_classification.unload(self.submenu_hyd_lof)
         self.evapotranspiration_ptq.unload(self.submenu_hyd_lof)
-        
-        # HAZ
-
-
-        # DAM
         self.navigation_analyzer.unload(self.submenu_hyd_lof)
-
-        # General
         self.hello_world.unload(self.submenu_general)
         self.quick_visualize.unload(self.submenu_general)
         self.db_exprt.unload(self.submenu_general)
 
 
-        #self.iface.pluginMenu().removeAction(self.plugin_menu.menuAction())
 
     def showAbout(self):
         about = open(os.path.join(BASE_DIR, 'ABOUT.html')).read().format(version='.'.join(map(str, VERSION)))

@@ -681,71 +681,73 @@ class DEMExport(object):
         trans, interpol = dict(), dict()
         for data_name, items in list(input_layers.items()):
             if items['layer']:
-                trans[data_name] = QgsCoordinateTransform(self.previewLayer.crs(), items['layer'].crs(), QgsProject.instance()).transform
+                trans[data_name] = QgsCoordinateTransform(self.previewLayer.crs(), items['layer'].crs(),
+                                                          QgsProject.instance()).transform
             else:
                 trans[data_name] = lambda p: p
-            interpol[data_name] = RasterInterpolator(items['layer'], items['band'], self.dialog.dcBox.value(), self.dialog.drBox.value(), items['interpol_mode'], items['nan']).interpolate
+            interpol[data_name] = RasterInterpolator(items['layer'], items['band'], self.dialog.dcBox.value(),
+                                                     self.dialog.drBox.value(), items['interpol_mode'],
+                                                     items['nan']).interpolate
 
         out_raster.open(filename, input_layers)
 
         ########################################################################
-        #reading boundary polygon data
+        # reading boundary polygon data
+        polygonlayer = None
         if self.dialog.mGroupBox_4.isChecked():
             polygonlayer = self.dialog.BCLayerBox.currentLayer()
             if polygonlayer:
-                boundarystationary, ok = QgsVectorLayerUtils.getValues(polygonlayer, self.dialog.stationarytype_box.expression(), False)
+                boundarystationary, ok = QgsVectorLayerUtils.getValues(polygonlayer,
+                                                                       self.dialog.stationarytype_box.expression(),
+                                                                       False)
                 if not ok:
                     self.iface.messageBar().pushCritical(
                         '2D-Floodplain Export',
                         'Invalid expression for stationary boundary condition !'
                     )
                     return
-                ##################################################################
-                #getting the id of each attribute field
-                fields = polygonlayer.dataProvider().fields()
-                for f in fields:
-                    if str(f.name())==self.dialog.boundaryvalue_box.currentText():
-                        boundaryvaluefieldid=fields.indexFromName(f.name())
-                    if str(f.name())==self.dialog.stationarytype_box.currentText():
-                        stationarytypefieldid=fields.indexFromName(f.name())
-                    if str(f.name())==self.dialog.boundarytype_box.currentText():
-                        boundarytypefieldid=fields.indexFromName(f.name())
-                #################################################################
 
-                boundaryvalue, ok = QgsVectorLayerUtils.getValues(polygonlayer, self.dialog.boundaryvalue_box.expression(), False)
+                fields = polygonlayer.dataProvider().fields()
+                boundaryvaluefieldid = fields.indexFromName(self.dialog.boundaryvalue_box.currentText())
+                stationarytypefieldid = fields.indexFromName(self.dialog.stationarytype_box.currentText())
+                boundarytypefieldid = fields.indexFromName(self.dialog.boundarytype_box.currentText())
+
+                boundaryvalue, ok = QgsVectorLayerUtils.getValues(polygonlayer,
+                                                                  self.dialog.boundaryvalue_box.expression(), False)
                 if not ok:
                     self.iface.messageBar().pushCritical(
                         '2D-Floodplain Export',
                         'Invalid expression for boundary condition value !'
                     )
                     return
-                boundarytype, ok = QgsVectorLayerUtils.getValues(polygonlayer, self.dialog.boundarytype_box.expression(), False)
+
+                boundarytype, ok = QgsVectorLayerUtils.getValues(polygonlayer,
+                                                                 self.dialog.boundarytype_box.expression(), False)
                 if not ok:
                     self.iface.messageBar().pushCritical(
                         '2D-Floodplain Export',
                         'Invalid expression for boundary type !'
                     )
                     return
-        #######################################################################
-        defaultcellproperties=["false", "false", "0", "point"]
+        ########################################################################
 
+        defaultcellproperties = ["false", "false", "0", "point"]
+        instat_counts = {}  # Zählt Zellen pro instationärer Kurven-ID
 
         # write cell values
         for i in range(int(out_raster.num_cells())):
             point = out_raster.cell_center(i)
+            cellproperties = defaultcellproperties
+
             if self.dialog.mGroupBox_4.isChecked():
                 if polygonlayer:
-                    features_main = polygonlayer.getFeatures()
-                    for poly in features_main:
+                    for poly in polygonlayer.getFeatures():
                         geom_pol = poly.geometry()
-                        if geom_pol.contains(QgsPointXY(point)) == True:
-
-                            ##########################################################################
-                            #value check
+                        if geom_pol.contains(QgsPointXY(point)):
                             try:
                                 boundarystationarystatus = str(boundarystationary[poly.id()]).lower()
-                            except:
-                                boundarystationarystatus = str(boundarystationary[poly.id()-1]).lower()
+                            except IndexError:
+                                boundarystationarystatus = str(boundarystationary[poly.id() - 1]).lower()
                             if check_true_false(boundarystationarystatus) == 0:
                                 self.iface.messageBar().pushCritical(
                                     '2D-Floodplain Export',
@@ -755,9 +757,9 @@ class DEMExport(object):
                                 return
 
                             try:
-                                cellboundarytypestatus=str(boundarytype[poly.id()])
-                            except:
-                                cellboundarytypestatus = str(boundarytype[poly.id()-1])
+                                cellboundarytypestatus = str(boundarytype[poly.id()])
+                            except IndexError:
+                                cellboundarytypestatus = str(boundarytype[poly.id() - 1])
                             if check_cell_boundary_type(cellboundarytypestatus) == 0:
                                 self.iface.messageBar().pushCritical(
                                     '2D-Floodplain Export',
@@ -765,41 +767,36 @@ class DEMExport(object):
                                 )
                                 self.quitDialog()
                                 return
-                            ##############################################################################
 
-                            boundaryenabledforcell="true"
-                            #############################################################################
-                            #boundary stationary
-                            if fields.indexFromName(self.dialog.stationarytype_box.currentText())==-1:
+                            boundaryenabledforcell = "true"
+
+                            if stationarytypefieldid == -1:
                                 try:
-                                    cellstationary=str(boundarystationary[poly.id()])
-                                except:
-                                    cellstationary = str(boundarystationary[poly.id()-1])
+                                    cellstationary = str(boundarystationary[poly.id()])
+                                except IndexError:
+                                    cellstationary = str(boundarystationary[poly.id() - 1])
                             else:
-                                cellstationary=poly.attributes()[stationarytypefieldid]
-                            #############################################################################
-                            #boundary value
-                            if fields.indexFromName(self.dialog.boundaryvalue_box.currentText())==-1:
+                                cellstationary = poly.attributes()[stationarytypefieldid]
+
+                            if boundaryvaluefieldid == -1:
                                 try:
-                                    cellboundaryvalue=str(boundaryvalue[poly.id()])
-                                except:
-                                    cellboundaryvalue = str(boundaryvalue[poly.id()-1])
+                                    cellboundaryvalue = str(boundaryvalue[poly.id()])
+                                except IndexError:
+                                    cellboundaryvalue = str(boundaryvalue[poly.id() - 1])
                             else:
-                                cellboundaryvalue=poly.attributes()[boundaryvaluefieldid]
-                            ###########################################################################
-                            #boundary type
-                            if fields.indexFromName(self.dialog.boundarytype_box.currentText())==-1:
+                                cellboundaryvalue = poly.attributes()[boundaryvaluefieldid]
+
+                            if boundarytypefieldid == -1:
                                 try:
-                                    cellboundarytype=str(boundarytype[poly.id()])
-                                except:
-                                    cellboundarytype = str(boundarytype[poly.id()-1])
+                                    cellboundarytype = str(boundarytype[poly.id()])
+                                except IndexError:
+                                    cellboundarytype = str(boundarytype[poly.id() - 1])
                             else:
-                                cellboundarytype=poly.attributes()[boundarytypefieldid]
-                            ###########################################################################
-                            cellproperties=[boundaryenabledforcell,cellstationary,cellboundaryvalue,cellboundarytype]
+                                cellboundarytype = poly.attributes()[boundarytypefieldid]
+
+                            cellproperties = [boundaryenabledforcell, cellstationary, cellboundaryvalue,
+                                              cellboundarytype]
                             break
-                        else:
-                            cellproperties = defaultcellproperties
                 else:
                     boundaryenabledforcell = "true"
                     cellstationary = self.dialog.stationarytype_box.currentText().strip('\'')
@@ -820,14 +817,40 @@ class DEMExport(object):
                         self.quitDialog()
                         return
                     cellproperties = [boundaryenabledforcell, cellstationary, cellboundaryvalue, cellboundarytype]
-            else:
-                cellproperties = defaultcellproperties
 
-            values = {data_name: interpol[data_name](trans[data_name](point)) for data_name in list(input_layers.keys())}
-            out_raster.write_cell(values,cellproperties,self.dialog.initAbsoluteBox.isChecked())
+            # Instationäre Zellen pro Kurven-ID zählen
+            if cellproperties[0] == "true" and str(cellproperties[1]).lower() in ["false", "0"]:
+                cid = str(cellproperties[2])
+                instat_counts[cid] = instat_counts.get(cid, 0) + 1
+
+            values = {data_name: interpol[data_name](trans[data_name](point)) for data_name in
+                      list(input_layers.keys())}
+            out_raster.write_cell(values, cellproperties, self.dialog.initAbsoluteBox.isChecked())
             if progress:
                 progress.setValue(progress.value() + 1)
+
         out_raster.close()
+
+        # Zellanzahl pro instationärer ID als Kommentar direkt unter den Header-Kommentaren einfügen
+        if instat_counts:
+            with open(filename, 'r', encoding='utf-8') as f:
+                lines = f.readlines()
+
+            insert_idx = 0
+            for idx, line in enumerate(lines):
+                if line.lstrip().startswith('#'):
+                    insert_idx = idx + 1
+                else:
+                    break
+
+            comment_lines = ["# Instationary boundary cell counts:\n"]
+            for cid, cnt in sorted(instat_counts.items()):
+                comment_lines.append("#   Curve ID %d: %d cells\n" % (int(float(cid)), cnt))
+
+            lines[insert_idx:insert_idx] = comment_lines
+
+            with open(filename, 'w', encoding='utf-8') as f:
+                f.writelines(lines)
 
     def addRasterBounds(self, id, polygon):
         if type(self.previewLayer) != type(None):
